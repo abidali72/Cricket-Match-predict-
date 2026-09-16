@@ -30,12 +30,24 @@ const createBooking = async (req, res) => {
       [req.user.user_id, event_id, total_amount, 'pending']
     );
 
-    for (let i = 0; i < ticket_count; i++) {
-      const qrData = `TICKET_${booking.insertId}_${i}_${Date.now()}`;
-      const qr_code = await generateQRCode(qrData);
+    // Performance Optimization: Generate QR codes in parallel using Promise.all and batch insert
+    // all ticket records in a single bulk query, reducing database roundtrips from O(N) to O(1).
+    const now = Date.now();
+    const qrPromises = Array.from({ length: ticket_count }, (_, i) => {
+      const qrData = `TICKET_${booking.insertId}_${i}_${now}`;
+      return generateQRCode(qrData);
+    });
+    const qrCodes = await Promise.all(qrPromises);
+
+    if (qrCodes.length > 0) {
+      const ticketValues = qrCodes.map((qr_code) => [
+        booking.insertId,
+        event.ticket_price,
+        qr_code
+      ]);
       await connection.query(
-        'INSERT INTO tickets (booking_id, ticket_price, qr_code) VALUES (?, ?, ?)',
-        [booking.insertId, event.ticket_price, qr_code]
+        'INSERT INTO tickets (booking_id, ticket_price, qr_code) VALUES ?',
+        [ticketValues]
       );
     }
 
